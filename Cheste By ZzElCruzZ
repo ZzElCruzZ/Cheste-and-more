@@ -1,0 +1,412 @@
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+ 
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+local Camera = Workspace.CurrentCamera or Workspace:WaitForChild("CurrentCamera")
+ 
+local shootEvent = ReplicatedStorage:FindFirstChild("FireEvent")
+ 
+-- Configuración
+local settings = {
+    espEnabled = false,
+    espMode = "all", -- "all" o "enemies"
+    aimbotEnabled = false,
+    autoshootEnabled = false,
+    fovRadius = 250,
+    infiniteJumpEnabled = false,
+    teleportMenuOpen = false,
+}
+ 
+-- Carpeta ESP para etiquetas
+local espFolder = Instance.new("Folder")
+espFolder.Name = "ESPFolder"
+espFolder.Parent = PlayerGui
+ 
+-- Helpers
+local function isEnemy(player)
+    if not player.Team or not LocalPlayer.Team then return true end
+    return player.Team ~= LocalPlayer.Team
+end
+ 
+local function clearESP()
+    espFolder:ClearAllChildren()
+end
+ 
+local function refreshESP()
+    clearESP()
+    updateESP()
+end
+ 
+-- Actualizar ESP
+function updateESP()
+    if not settings.espEnabled then
+        clearESP()
+        return
+    end
+ 
+    local players = Players:GetPlayers()
+    local existing = {}
+ 
+    for _, player in pairs(players) do
+        if player.Character then
+            local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
+            local head = player.Character:FindFirstChild("Head")
+            if humanoid and humanoid.Health > 0 and head then
+                local show = false
+                local color = Color3.new(1,1,1)
+ 
+                if settings.espMode == "all" then
+                    show = true
+                    color = isEnemy(player) and Color3.new(1,0,0) or Color3.new(0,1,0)
+                elseif settings.espMode == "enemies" then
+                    if isEnemy(player) then
+                        show = true
+                        color = Color3.new(1,0,0)
+                    end
+                end
+ 
+                if show then
+                    local billboard = espFolder:FindFirstChild(player.Name)
+                    if not billboard then
+                        billboard = Instance.new("BillboardGui")
+                        billboard.Name = player.Name
+                        billboard.Size = UDim2.new(0, 120, 0, 40)
+                        billboard.StudsOffset = Vector3.new(0, 2.5, 0)
+                        billboard.AlwaysOnTop = true
+                        billboard.Parent = espFolder
+ 
+                        local label = Instance.new("TextLabel")
+                        label.Name = "Label"
+                        label.Size = UDim2.new(1, 0, 1, 0)
+                        label.BackgroundTransparency = 1
+                        label.TextScaled = true
+                        label.Font = Enum.Font.GothamBold
+                        label.Parent = billboard
+                    end
+ 
+                    billboard.Adornee = head
+                    local label = billboard:FindFirstChild("Label")
+                    if label then
+                        label.Text = player.Name
+                        label.TextColor3 = color
+                    end
+                    existing[player.Name] = true
+                else
+                    local old = espFolder:FindFirstChild(player.Name)
+                    if old then old:Destroy() end
+                end
+            else
+                local old = espFolder:FindFirstChild(player.Name)
+                if old then old:Destroy() end
+            end
+        else
+            local old = espFolder:FindFirstChild(player.Name)
+            if old then old:Destroy() end
+        end
+    end
+ 
+    for _, billboard in pairs(espFolder:GetChildren()) do
+        if not existing[billboard.Name] then
+            billboard:Destroy()
+        end
+    end
+end
+ 
+-- Verificar visibilidad para aimbot (raycast)
+local function isVisible(part)
+    if not part then return false end
+    local origin = Camera.CFrame.Position
+    local direction = (part.Position - origin).Unit * 500
+ 
+    local rayParams = RaycastParams.new()
+    rayParams.FilterDescendantsInstances = {LocalPlayer.Character}
+    rayParams.FilterType = Enum.RaycastFilterType.Blacklist
+ 
+    local result = Workspace:Raycast(origin, direction, rayParams)
+    if not result then return true end
+    return result.Instance:IsDescendantOf(part.Parent)
+end
+ 
+-- Encontrar enemigo más cercano dentro del FOV y excluir compañeros
+local function getClosestEnemy()
+    local center = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+    local closest
+    local minDist = settings.fovRadius
+ 
+    for _, player in pairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and isEnemy(player) and player.Character then
+            local head = player.Character:FindFirstChild("Head")
+            local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
+            if head and humanoid and humanoid.Health > 0 and isVisible(head) then
+                local screenPos, onScreen = Camera:WorldToViewportPoint(head.Position)
+                if onScreen then
+                    local dist = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
+                    if dist < minDist then
+                        minDist = dist
+                        closest = player
+                    end
+                end
+            end
+        end
+    end
+ 
+    return closest
+end
+ 
+-- Apuntar cámara al objetivo
+local function aimAt(position)
+    local camPos = Camera.CFrame.Position
+    local direction = (position - camPos).Unit
+    local targetCFrame = CFrame.new(camPos, camPos + direction)
+    Camera.CFrame = targetCFrame
+end
+ 
+-- Disparar evento remoto
+local function shoot()
+    if shootEvent then
+        pcall(function()
+            shootEvent:FireServer()
+        end)
+    end
+end
+ 
+-- Salto infinito
+UserInputService.JumpRequest:Connect(function()
+    if settings.infiniteJumpEnabled then
+        local char = LocalPlayer.Character
+        local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+        if humanoid then
+            humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+        end
+    end
+end)
+ 
+-- Crear GUI compacta profesional y scrollable
+local gui = Instance.new("ScreenGui")
+gui.Name = "CompactDeltaGui"
+gui.ResetOnSpawn = false
+gui.Parent = PlayerGui
+ 
+local container = Instance.new("Frame")
+container.Size = UDim2.new(0, 230, 0, 350)
+container.Position = UDim2.new(0, 10, 1, -360)
+container.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+container.BorderSizePixel = 0
+container.AnchorPoint = Vector2.new(0, 0)
+container.Parent = gui
+container.ClipsDescendants = true
+container.Active = true
+ 
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, 0, 0, 35)
+title.BackgroundTransparency = 1
+title.Text = "Delta Mobile Menu"
+title.TextColor3 = Color3.fromRGB(0, 200, 255)
+title.Font = Enum.Font.GothamBold
+title.TextScaled = true
+title.Parent = container
+ 
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.new(0, 35, 0, 35)
+closeBtn.Position = UDim2.new(1, -35, 0, 0)
+closeBtn.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
+closeBtn.TextColor3 = Color3.fromRGB(0, 200, 255)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextScaled = true
+closeBtn.Text = "X"
+closeBtn.Parent = container
+ 
+-- ScrollFrame para opciones
+local scrollFrame = Instance.new("ScrollingFrame")
+scrollFrame.Size = UDim2.new(1, -20, 1, -45)
+scrollFrame.Position = UDim2.new(0, 10, 0, 40)
+scrollFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+scrollFrame.BackgroundTransparency = 1
+scrollFrame.BorderSizePixel = 0
+scrollFrame.ScrollBarThickness = 6
+scrollFrame.Parent = container
+ 
+local layout = Instance.new("UIListLayout")
+layout.SortOrder = Enum.SortOrder.LayoutOrder
+layout.Padding = UDim.new(0, 8)
+layout.Parent = scrollFrame
+ 
+-- Botón para abrir menú cuando está cerrado
+local openMenuBtn = Instance.new("TextButton")
+openMenuBtn.Size = UDim2.new(0, 50, 0, 50)
+openMenuBtn.Position = UDim2.new(0, 10, 1, -70)
+openMenuBtn.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
+openMenuBtn.TextColor3 = Color3.fromRGB(0, 200, 255)
+openMenuBtn.Font = Enum.Font.GothamBold
+openMenuBtn.TextScaled = true
+openMenuBtn.Text = "☰"
+openMenuBtn.Visible = false
+openMenuBtn.Parent = gui
+ 
+-- Función para ocultar menú y mostrar botón abrir
+local function hideMenu()
+    container.Visible = false
+    openMenuBtn.Visible = true
+end
+ 
+-- Función para mostrar menú y ocultar botón abrir
+local function showMenu()
+    container.Visible = true
+    openMenuBtn.Visible = false
+end
+ 
+closeBtn.MouseButton1Click:Connect(function()
+    hideMenu()
+end)
+ 
+openMenuBtn.MouseButton1Click:Connect(function()
+    showMenu()
+end)
+ 
+-- Función para crear toggles
+local function createToggle(name, key)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, 0, 0, 35)
+    btn.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+    btn.TextColor3 = Color3.fromRGB(0, 200, 255)
+    btn.Font = Enum.Font.Gotham
+    btn.TextScaled = true
+    btn.Text = name .. ": OFF"
+    btn.Parent = scrollFrame
+ 
+    btn.MouseButton1Click:Connect(function()
+        if key == "espMode" then
+            if settings.espMode == "all" then
+                settings.espMode = "enemies"
+                btn.Text = name .. ": Enemies"
+            else
+                settings.espMode = "all"
+                btn.Text = name .. ": All"
+            end
+            refreshESP()
+        else
+            settings[key] = not settings[key]
+            btn.Text = name .. (settings[key] and ": ON" or ": OFF")
+            if key == "espEnabled" then
+                if settings.espEnabled then
+                    refreshESP()
+                else
+                    clearESP()
+                end
+            end
+        end
+    end)
+    return btn
+end
+ 
+local espToggle = createToggle("ESP", "espEnabled")
+local espModeToggle = createToggle("ESP Mode", "espMode")
+espModeToggle.Text = "ESP Mode: All"
+local aimbotToggle = createToggle("Aimbot", "aimbotEnabled")
+local autoshootToggle = createToggle("AutoShoot", "autoshootEnabled")
+local infiniteJumpToggle = createToggle("InfiniteJump", "infiniteJumpEnabled")
+ 
+-- Botón para teletransporte que abre menú scrollable
+local tpBtn = Instance.new("TextButton")
+tpBtn.Size = UDim2.new(1, 0, 0, 35)
+tpBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+tpBtn.TextColor3 = Color3.fromRGB(0, 200, 255)
+tpBtn.Font = Enum.Font.GothamBold
+tpBtn.TextScaled = true
+tpBtn.Text = "Teleport"
+tpBtn.Parent = scrollFrame
+ 
+-- Crear menú de teletransporte scrollable (dentro de scrollFrame)
+local tpFrame = nil
+ 
+local function createTeleportMenu()
+    if tpFrame then
+        tpFrame:Destroy()
+        tpFrame = nil
+        settings.teleportMenuOpen = false
+        tpBtn.Text = "Teleport"
+        return
+    end
+ 
+    tpFrame = Instance.new("ScrollingFrame")
+    tpFrame.Size = UDim2.new(1, 0, 0, 120)
+    tpFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+    tpFrame.BorderSizePixel = 0
+    tpFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+    tpFrame.ScrollBarThickness = 6
+    tpFrame.Parent = scrollFrame
+    tpFrame.LayoutOrder = 99
+ 
+    local listLayout = Instance.new("UIListLayout")
+    listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    listLayout.Padding = UDim.new(0, 4)
+    listLayout.Parent = tpFrame
+ 
+    for _, player in pairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            local btn = Instance.new("TextButton")
+            btn.Size = UDim2.new(1, -10, 0, 30)
+            btn.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+            btn.TextColor3 = Color3.fromRGB(0, 200, 255)
+            btn.Font = Enum.Font.Gotham
+            btn.TextScaled = true
+            btn.Text = player.Name
+            btn.Parent = tpFrame
+ 
+            btn.MouseButton1Click:Connect(function()
+                if player.Character and player.Character:FindFirstChild("HumanoidRootPart") then
+                    -- Teletransportar con un pequeño offset arriba para no caer dentro del personaje
+                    LocalPlayer.Character:MoveTo(player.Character.HumanoidRootPart.Position + Vector3.new(0, 5, 0))
+                end
+            end)
+        end
+    end
+ 
+    wait(0.05) -- Esperar a que los botones se creen para calcular tamaño
+    tpFrame.CanvasSize = UDim2.new(0, 0, 0, #tpFrame:GetChildren() * 34)
+ 
+    settings.teleportMenuOpen = true
+    tpBtn.Text = "Close Teleport"
+end
+ 
+tpBtn.MouseButton1Click:Connect(createTeleportMenu)
+ 
+-- Círculo FOV usando Drawing API (opcional)
+local fovCircle = Drawing.new("Circle")
+fovCircle.Color = Color3.fromRGB(0, 200, 255)
+fovCircle.Thickness = 2
+fovCircle.Transparency = 0.5
+fovCircle.Filled = false
+ 
+-- Actualizar ESP cada 2 segundos para evitar bugs de desaparición
+spawn(function()
+    while true do
+        if settings.espEnabled then
+            refreshESP()
+        end
+        wait(2)
+    end
+end)
+ 
+RunService.RenderStepped:Connect(function()
+    fovCircle.Visible = settings.aimbotEnabled
+    fovCircle.Position = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)
+    fovCircle.Radius = settings.fovRadius
+ 
+    if settings.aimbotEnabled then
+        local target = getClosestEnemy()
+        if target and target.Character then
+            local head = target.Character:FindFirstChild("Head")
+            if head then
+                aimAt(head.Position)
+                if settings.autoshootEnabled then
+                    shoot()
+                end
+            end
+        end
+    end
+end)
